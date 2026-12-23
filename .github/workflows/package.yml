@@ -55,11 +55,17 @@ jobs:
         if: runner.os != 'Windows'
         run: chmod +x gradlew
 
+      - name: 安装 Linux 打包依赖
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot dpkg-dev
+
       - name: 执行 Native 打包命令
         env:
           GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8"
         # 显式按顺序执行：先创建完整的二进制分发目录，再打包成对应的系统原生安装包
-        run: ./gradlew :composeApp:createReleaseDistributable :composeApp:${{ matrix.task }} --stacktrace
+        run: ./gradlew :composeApp:createReleaseDistributable :composeApp:${{ matrix.task }} -PbundleBrowser=true --stacktrace
 
       - name: 提取并重命名 Native 安装包
         shell: bash
@@ -72,13 +78,30 @@ jobs:
         shell: pwsh
         run: |
           # Clean up temp dir from any previous run
-          if (Test-Path "composeApp/build/compose/binaries/main-release/AutoFill") { Remove-Item -Recurse -Force "composeApp/build/compose/binaries/main-release/AutoFill" }
-          
-          # Copy the release distributable and rename for the ZIP
-          Copy-Item -Path "composeApp/build/compose/binaries/main-release/app" -Destination "composeApp/build/compose/binaries/main-release/AutoFill" -Recurse
-          
-          # Compress into a portable ZIP (includes bundled runtime — no Java install needed)
-          Compress-Archive -Path "composeApp/build/compose/binaries/main-release/AutoFill" -DestinationPath "release-pkg/AutoFill-${{ github.event.inputs.version }}-Windows-x64.zip"
+          $staging = "composeApp/build/compose/binaries/main-release/AutoFill"
+          if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+
+          # app/AutoFill 下才是 AutoFill.exe；复制为 AutoFill/，避免解压后出现 AutoFill/AutoFill 双层目录
+          $appDir = "composeApp/build/compose/binaries/main-release/app/AutoFill"
+          if (-not (Test-Path "$appDir/AutoFill.exe")) { throw "Packaged app not found: $appDir/AutoFill.exe" }
+          Copy-Item -Path $appDir -Destination $staging -Recurse
+
+          # Compress into a portable ZIP (includes bundled runtime and Chromium — no Java install needed)
+          Compress-Archive -Path $staging -DestinationPath "release-pkg/AutoFill-${{ github.event.inputs.version }}-Windows-x64.zip"
+
+      - name: 【Windows 专属】验证内置浏览器可启动
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $exe = "composeApp/build/compose/binaries/main-release/app/AutoFill/AutoFill.exe"
+          $log = Join-Path $env:TEMP "autofill-browser-check.log"
+          if (Test-Path $log) { Remove-Item -Force $log }
+          $proc = Start-Process -FilePath $exe -ArgumentList "--check-browser" -Wait -PassThru
+          if (Test-Path $log) { Get-Content $log }
+          if ($proc.ExitCode -ne 0) { throw "Browser self-check failed with exit code $($proc.ExitCode)" }
+          if (-not (Test-Path $log) -or -not (Select-String -Path $log -Pattern "BROWSER_CHECK=OK" -Quiet)) {
+            throw "BROWSER_CHECK=OK not found in $log"
+          }
 
       - name: 暂存构建产物
         uses: actions/upload-artifact@v4
@@ -113,7 +136,7 @@ jobs:
             - **macOS 用户**：下载 `.dmg` 文件双击拖拽安装。
             - **Linux 用户**：下载 `.deb` 包使用包管理器安装。
             
-            *所有版本均已内置运行时环境，用户无需额外安装 Java/JRE。*
+            *所有版本均已内置运行时环境和 Chromium 内核，用户无需额外安装 Java/JRE，离线即可使用。*
             
             ---
             *构建时间: ${{ github.event.repository.updated_at }}*

@@ -76,6 +76,10 @@ gradlew.bat :composeApp:run
 ```
 生成的文件位于：`composeApp/build/compose/binaries/main/app/`
 
+> **离线打包说明**：打包任务会自动下载当前平台的 Chromium 内核并放入安装包的 `resources/browsers` 中，发布后的程序无需联网下载即可使用。若想跳过内置内核以减小安装包体积，可加参数 `-PbundleBrowser=false`；下载镜像可用 `-PplaywrightDownloadHost=https://npmmirror.com/mirrors/playwright` 指定。
+>
+> 打包后可运行 `AutoFill.exe --check-browser`（退出码 0 表示正常），诊断结果会写入系统临时目录的 `autofill-browser-check.log`。
+
 ### 方案二：打包文件运行 (普通用户)
 1. 前往 [releases](https://github.com/XLinandWCH/AutoFill/releases) 页面下载最新的安装包或压缩包。
 2. 解压后双击运行 `AutoFill.exe` (Windows) 或 `AutoFill.app` (macOS)。

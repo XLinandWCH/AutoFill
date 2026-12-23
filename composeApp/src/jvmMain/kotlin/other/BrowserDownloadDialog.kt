@@ -128,7 +128,7 @@ fun BrowserDownloadDialog() {
                         Text(
                             text = when {
                                 isDownloading -> "正在下载..."
-                                isBrowserReady -> "✅ 内核就绪"
+                                isBrowserReady -> "✅ 浏览器就绪"
                                 else -> "❌ 内核缺失"
                             },
                             color = when {
@@ -143,7 +143,7 @@ fun BrowserDownloadDialog() {
                         Spacer(modifier = Modifier.width(16.dp))
 
                         Text(
-                            text = "路径: ${BrowserManager.BROWSERS_PATH}",
+                            text = "路径: ${BrowserManager.activeBrowserPath}",
                             color = Color(0xFF888888),
                             fontSize = 11.sp,
                             maxLines = 1,

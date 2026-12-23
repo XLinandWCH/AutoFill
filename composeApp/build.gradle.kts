@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.io.File
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -69,17 +70,65 @@ kotlin {
 }
 
 
+// ── 随安装包分发的浏览器内核 ────────────────────────────────
+// 打包任务会自动下载当前平台的 Chromium 到 build/bundled-browsers，
+// 再作为 app resources 复制到安装包的 resources/browsers 下。
+// 跳过内置可用 -PbundleBrowser=false（此时运行时使用已下载内核或系统浏览器）。
+val playwrightCli by configurations.creating
+dependencies {
+    playwrightCli("com.microsoft.playwright:playwright:1.45.0")
+}
+
+val bundleBrowser = providers.gradleProperty("bundleBrowser")
+    .map { it.equals("true", ignoreCase = true) || it == "1" }
+    .orElse(true)
+val bundledBrowsersDir = layout.buildDirectory.dir("bundled-browsers")
+val appResourcesDir = layout.buildDirectory.dir("appResources")
+
+val downloadBundledBrowser = tasks.register<JavaExec>("downloadBundledBrowser") {
+    group = "distribution"
+    description = "Download Chromium for bundling into the native distribution"
+    classpath = playwrightCli
+    mainClass.set("com.microsoft.playwright.CLI")
+    args("install", "chromium")
+    val outputDir = bundledBrowsersDir.get().asFile
+    outputDir.mkdirs()
+    environment("PLAYWRIGHT_BROWSERS_PATH", outputDir.absolutePath)
+    environment.remove("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD")
+    providers.gradleProperty("playwrightDownloadHost").orNull?.let {
+        environment("PLAYWRIGHT_DOWNLOAD_HOST", it)
+    }
+    outputs.dir(bundledBrowsersDir)
+}
+
+val prepareBundledBrowserResources = tasks.register<Sync>("prepareBundledBrowserResources") {
+    group = "distribution"
+    description = "Copy bundled browsers into Compose application resources"
+    dependsOn(downloadBundledBrowser)
+    into(appResourcesDir)
+    from(bundledBrowsersDir) {
+        // Compose 只识别 appResourcesRootDir 下的 common / <os> / <os>-<arch> 子目录
+        into("common/browsers")
+        include("chromium-*/**", "ffmpeg-*/**")
+    }
+}
+
+if (bundleBrowser.get()) {
+    // Compose 自带的 prepareAppResources 负责从 appResourcesRootDir/common 拷贝到打包临时目录，
+    // 必须先于它把浏览器内核放进 common/browsers。
+    tasks.matching { it.name == "prepareAppResources" }.configureEach {
+        dependsOn(prepareBundledBrowserResources)
+    }
+    tasks.configureEach {
+        if (name.matches(Regex("^(create|package).*(Distributable|DistributionForCurrentOS|Msi|Exe|Dmg|Deb)$"))) {
+            dependsOn(prepareBundledBrowserResources)
+        }
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "org.example.project.MainKt"
-
-        // Allow reflection-based env-var injection into java.lang.ProcessEnvironment.
-        // Required on JVM 17+ for initPlaywrightSystemProperties() in Updata.kt to work
-        // in the packaged app (jlink runtime enforces strong encapsulation by default).
-        jvmArgs += listOf(
-            "--add-opens=java.base/java.lang=ALL-UNNAMED",
-            "--add-opens=java.base/java.util=ALL-UNNAMED"
-        )
 
         nativeDistributions {
             // jdk.zipfs       — Playwright driver ZIP extraction (ZipFileSystem NIO API)
@@ -91,16 +140,24 @@ compose.desktop {
             //                   class fails to initialise, producing "Failed to create driver".
             // jdk.crypto.mscapi — Windows system certificate store for HTTPS; without
             //                     this the download subprocess may reject valid HTTPS certs.
+            //                     Only exists on Windows JDKs, so add it conditionally.
             // java.logging    — Playwright's internal logger uses java.util.logging.
-            modules(
+            val requiredModules = mutableListOf(
                 "jdk.zipfs",
                 "jdk.crypto.ec",
                 "jdk.charsets",
                 "java.management",
                 "jdk.unsupported",
-                "jdk.crypto.mscapi",
                 "java.logging"
             )
+            if (System.getProperty("os.name").lowercase().contains("win")) {
+                requiredModules.add("jdk.crypto.mscapi")
+            }
+            modules(*requiredModules.toTypedArray())
+
+            // 将构建时准备好的 Chromium 内核随安装包一起分发，
+            // 打包后无需联网下载即可直接使用。
+            appResourcesRootDir.set(appResourcesDir)
 
             // In this order: Dmg, Msi, Exe, Deb
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)

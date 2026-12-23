@@ -15,6 +15,10 @@
 # ProGuard strips it and CLI.main() fails with "Failed to create driver".
 -keep class com.microsoft.playwright.** { *; }
 -keep class com.microsoft.playwright.impl.** { *; }
+# Keep the bundled Node.js driver files (node.exe + package/cli.js + browsers.json)
+# so the packaged app can extract them and download Chromium without system Node.
+-keepdirectories driver/**
+-keepdirectories package/**
 -keepclassmembers class com.microsoft.playwright.impl.Driver {
     static *;
 }

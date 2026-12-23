@@ -122,22 +122,11 @@ object SurveyRunManager {
                 var myCompleted = 0
                 
                 try {
-                    // PLAYWRIGHT_BROWSERS_PATH is injected into the process environment
-                    // at startup via initPlaywrightSystemProperties() in Updata.kt.
-                    // Playwright.create() reads it from there automatically.
-                    Playwright.create().use { pw ->
+                    // 统一通过 BrowserManager 创建驱动并解析浏览器位置：
+                    // 内置内核 > 已下载内核 > 系统 Chrome/Edge。
+                    other.BrowserManager.createPlaywright().use { pw ->
                         val browser = pw.chromium().launch(
-                            BrowserType.LaunchOptions()
-                                .setHeadless(headless)
-                                .setArgs(listOf(
-                                    "--disable-extensions",
-                                    "--disable-component-update",
-                                    "--mute-audio",
-                                    "--no-sandbox",
-                                    "--disable-setuid-sandbox",
-                                    "--disable-gpu",
-                                    "--disable-dev-shm-usage"
-                                ))
+                            other.BrowserManager.createLaunchOptions(headless)
                         )
 
                         repeat(tasksForThisThread) { 
