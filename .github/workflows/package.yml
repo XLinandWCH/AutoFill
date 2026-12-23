@@ -22,17 +22,17 @@ jobs:
         include:
           - os: windows-latest
             task: packageReleaseMsi
-            artifact_name: windows-app
+            artifact_name: windows-msi
             artifact_path: composeApp/build/compose/binaries/main-release/msi/*.msi
             release_name: AutoFill-${{ github.event.inputs.version }}-Windows-x64.msi
           - os: macos-latest
             task: packageReleaseDmg
-            artifact_name: macos-app
+            artifact_name: macos-dmg
             artifact_path: composeApp/build/compose/binaries/main-release/dmg/*.dmg
             release_name: AutoFill-${{ github.event.inputs.version }}-macOS-x64.dmg
           - os: ubuntu-latest
             task: packageReleaseDeb
-            artifact_name: linux-app
+            artifact_name: linux-deb
             artifact_path: composeApp/build/compose/binaries/main-release/deb/*.deb
             release_name: AutoFill-${{ github.event.inputs.version }}-Ubuntu-x64.deb
 
@@ -103,11 +103,20 @@ jobs:
             throw "BROWSER_CHECK=OK not found in $log"
           }
 
-      - name: 暂存构建产物
+      # 每个工件只放一个文件：安装包与便携包分开上传，避免下载 MSI 时拿到同时包含 MSI 和 ZIP 的复合压缩包
+      - name: 暂存 Native 安装包产物
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: release-pkg/*
+          path: release-pkg/${{ matrix.release_name }}
+          if-no-files-found: error
+
+      - name: 暂存 Windows 便携版 ZIP 产物
+        if: matrix.os == 'windows-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-zip
+          path: release-pkg/AutoFill-${{ github.event.inputs.version }}-Windows-x64.zip
           if-no-files-found: error
 
   # ==========================================
@@ -123,6 +132,20 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
+      - name: 核对发布文件已独立拆分
+        shell: bash
+        run: |
+          ls -lh release-artifacts
+          test -n "$(ls release-artifacts/*.msi 2>/dev/null)"
+          test -n "$(ls release-artifacts/*.zip 2>/dev/null)"
+          test -n "$(ls release-artifacts/*.dmg 2>/dev/null)"
+          test -n "$(ls release-artifacts/*.deb 2>/dev/null)"
+          # Windows 便携版 ZIP 内只能有 AutoFill 程序目录，不能再夹带 MSI 安装包
+          if unzip -Z1 release-artifacts/*-Windows-x64.zip | grep -qiE '\.(msi|zip)$'; then
+            echo "ERROR: 便携版 ZIP 内不应再包含 MSI 或 ZIP 文件" >&2
+            exit 1
+          fi
+
       - name: 发布到 Release
         uses: softprops/action-gh-release@v2
         with:
@@ -132,7 +155,7 @@ jobs:
             ### 🚀 AutoFill 全平台 Native 发布
             
             #### 📥 下载指南
-            - **Windows 用户**：提供 `.msi` 独立安装包及 `.zip` 绿色便携版（免安装，解压即用）。
+            - **Windows 用户**：`.msi` 安装包与 `.zip` 绿色便携版（免安装，解压即用）是两个独立文件，按需下载其中一个即可。
             - **macOS 用户**：下载 `.dmg` 文件双击拖拽安装。
             - **Linux 用户**：下载 `.deb` 包使用包管理器安装。
             
@@ -144,6 +167,10 @@ jobs:
           prerelease: false
           make_latest: true
           fail_on_unmatched_files: true
-          files: release-artifacts/*
+          files: |
+            release-artifacts/*.msi
+            release-artifacts/*.zip
+            release-artifacts/*.dmg
+            release-artifacts/*.deb
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
